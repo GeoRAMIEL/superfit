@@ -34,6 +34,7 @@ from .curvature import get_points_and_weights, get_curvature_weights_for_points
 from .measures import get_iou
 from .compile_function import CompiledOps
 from .losses import compute_reflection_loss, compute_semantic_loss
+from ..algos import care_mask  # [partwise-dontcare]
 
 SMU_K = 0.05
 
@@ -101,10 +102,22 @@ def run_optimization_loop_fast(init_opt_program, target_mesh, in_target, sketche
     else:
         target_mask = None
 
+    # [partwise-dontcare] drop grid nodes in the don't-care region from the occupancy loss
+    care_base = care_mask.care(sketcher.get_base_coords())
+    if care_base is not None:
+        sub = care_base if target_mask is None else care_base[target_mask]
+        hard_target_fl, hard_target, target = hard_target_fl[sub], hard_target[sub], target[sub]
+        target_mask = care_base if target_mask is None else (target_mask & care_base)
+
     ## Process Input:
     st = time.time()
     surface_sampled_points, curvature_weights, C_multi = get_points_and_weights(target_mesh, sketcher, n_points=AlgConf.N_SURFACE_POINTS)
     curvature_weights = AlgConf.CURVATURE_WEIGHTS_SCALE * curvature_weights
+    # [partwise-dontcare] surface samples on cut faces do not constrain the fit
+    care_surf = care_mask.care(surface_sampled_points, kind="surf")
+    if care_surf is not None:
+        surface_sampled_points, curvature_weights = surface_sampled_points[care_surf], curvature_weights[care_surf]
+    care_adj = None
 
     BVH = cubvh.cuBVH(target_mesh.vertices, target_mesh.faces)
 
@@ -212,6 +225,7 @@ def run_optimization_loop_fast(init_opt_program, target_mesh, in_target, sketche
             surface_sampled_sdf = recompute_sdf_from_BVH(surface_adj_points, BVH, mode="watertight")
             hard_target_surface_adj = (surface_sampled_sdf <= 0.0)
             hard_target_surface_adj_fl = hard_target_surface_adj.float()
+            care_adj = care_mask.care(surface_adj_points)  # [partwise-dontcare]
             # Pre-batch once
             batched_surface_adj_points = surface_adj_points.unsqueeze(0)# .expand(1, surface_adj_points.shape[0], surface_adj_points.shape[1])
             # TBD: Add points from Program Surface.
@@ -274,6 +288,8 @@ def run_optimization_loop_fast(init_opt_program, target_mesh, in_target, sketche
         mask_shape = mask[:size0]
         mask_surface_adj = mask[size0:size0+size1]
         mask_surface = mask[size0+size1:]
+        if care_adj is not None:  # [partwise-dontcare]
+            mask_surface_adj = mask_surface_adj * care_adj.float()
         
         ##  LOSSES - optimized computations
         total_loss = compiled_ops.compiled_loss_function(output_shape_occ, hard_target_fl, 
@@ -329,7 +345,10 @@ def run_optimization_loop_fast(init_opt_program, target_mesh, in_target, sketche
             
             output_surface_adj_sdf_detached = output_surface_adj_sdf.detach()
             hard_output_surface_adj = (output_surface_adj_sdf_detached <= 0.0)
-            surface_adj_iou = get_iou(hard_output_surface_adj, hard_target_surface_adj)
+            if care_adj is not None:  # [partwise-dontcare]
+                surface_adj_iou = get_iou(hard_output_surface_adj[care_adj], hard_target_surface_adj[care_adj])
+            else:
+                surface_adj_iou = get_iou(hard_output_surface_adj, hard_target_surface_adj)
             sdf_error = th.abs(output_surface_sdf.detach()).mean()
             Stats.record("iter_shape_iou", shape_iou.item(), log=False, as_list=True)
             Stats.record("iter_surface_adj_iou", surface_adj_iou.item(), log=False, as_list=True)

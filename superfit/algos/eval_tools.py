@@ -41,6 +41,7 @@ from ..utils.logger import logger
 from ..symbolic.utils import n_prims_in_expr, fetch_singular_expr_eval
 from ..optim.semantic_loss import SemanticLossHolder
 from .kmeans import primitive_semantic_nmi_fast
+from . import care_mask  # [partwise-dontcare]
 
 
 RESOLUTIONS = [128,]
@@ -329,6 +330,9 @@ def get_recon_measure(in_expr, sketcher, measure_pack: MeasurePack, convert_to_s
             perturbations = (th.rand_like(surface_sampled_points)  - 0.5) * AlgConf.SURFACE_ADJ_PERTURBATION_SCALE
             surface_adj_points = surface_sampled_points.clone() + perturbations#[..., None] * sampled_normals
             # surface_sampled_sdf = recompute_sdf_from_BVH(surface_adj_points, BVH, mode="watertight")
+            keep = care_mask.care(surface_adj_points)  # [partwise-dontcare] ignore don't-care points
+            if keep is not None:
+                surface_adj_points, curvature_weights = surface_adj_points[keep], curvature_weights[keep]
             measure_pack.target_surface_pc = surface_adj_points
 
             target_sdf, _, _ = BVH.signed_distance(surface_adj_points, return_uvw=False, mode="watertight")
@@ -444,6 +448,9 @@ def get_recon_measure_packed(expr_set, sketcher, measure_pack: MeasurePack):
             perturbations = (th.rand_like(surface_sampled_points)  - 0.5) * AlgConf.SURFACE_ADJ_PERTURBATION_SCALE
             surface_adj_points = surface_sampled_points.clone() + perturbations#[..., None] * sampled_normals
             # surface_sampled_sdf = recompute_sdf_from_BVH(surface_adj_points, BVH, mode="watertight")
+            keep = care_mask.care(surface_adj_points)  # [partwise-dontcare] ignore don't-care points
+            if keep is not None:
+                surface_adj_points, curvature_weights = surface_adj_points[keep], curvature_weights[keep]
             measure_pack.target_surface_pc = surface_adj_points
 
             target_sdf, _, _ = BVH.signed_distance(surface_adj_points, return_uvw=False, mode="watertight")

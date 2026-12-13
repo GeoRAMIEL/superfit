@@ -19,7 +19,7 @@ import argparse
 import torch as th
 import _pickle as cPickle
 from geolipi.torch_compute import Sketcher, recursive_evaluate
-import superfit.utils.config as config_options
+from superfit.utils import config as config_options  # local fix: `import a.b.c as x` hits superfit.symbolic.utils shadowing
 from superfit.utils.stats import Stats
 from superfit.utils.logger import logger
 from superfit.utils.mesh_sdf import sdf_to_mesh
